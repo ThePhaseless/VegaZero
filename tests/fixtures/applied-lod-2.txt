@@ -1,0 +1,13 @@
+# VegaZero backup of NVIDIA profile settings. Used by 'revert'; do not edit.
+format=1
+state=applied
+preset=lod-+2.000
+profile=Lone Echo II
+created_profile=0
+applied_at=2026-10-04T20:00:00Z
+driver=581.42 (r580_00)
+setting=0x00638E8F absent 0x00000000 0x00000000
+setting=0x00738E8F user 0xFFFFFFF8 0x00000010
+setting=0x00CE2691 predefined 0x00000000 0x00000014
+setting=0x10D48A85 absent 0x00000000 0x00000008
+end

@@ -1,0 +1,129 @@
+name: Build
+
+# Pull requests build once, from the pull_request event. Pushes build only on main and release tags,
+# so a branch with an open pull request is not built twice. Other branches: "Run workflow" in Actions.
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  core-tests:
+    name: Core tests
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Format
+        run: cargo fmt --check
+      - name: Test
+        run: cargo test --lib --locked
+
+  mingw:
+    name: Windows cross-build (MinGW)
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Install MinGW-w64
+        run: sudo apt-get update -q && sudo apt-get install -y -q mingw-w64
+      - name: Install Rust target
+        run: rustup target add x86_64-pc-windows-gnu
+      - name: Build
+        run: cargo build --release --locked --target x86_64-pc-windows-gnu
+
+  windows:
+    name: Windows (MSVC)
+    runs-on: windows-2025
+    outputs:
+      name: ${{ steps.version.outputs.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: true
+      - name: Version
+        id: version
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\([^"]*\)".*/\1/p;T;q' Cargo.toml)
+          if [[ $GITHUB_REF_TYPE == tag ]]; then
+            if [[ $GITHUB_REF_NAME != "v$version" ]]; then
+              echo "::error::Tag $GITHUB_REF_NAME does not match version $version in Cargo.toml"
+              exit 1
+            fi
+            echo "suffix=" >> "$GITHUB_OUTPUT"
+            echo "name=VegaZero-${version}-win-x64" >> "$GITHUB_OUTPUT"
+          else
+            echo "suffix=+g${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+            echo "name=VegaZero-${version}-g${GITHUB_SHA::7}-win-x64" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Compiler version
+        run: rustc -V
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Test
+        run: cargo test --lib --locked
+      - name: Build
+        env:
+          VEGAZERO_VERSION_SUFFIX: ${{ steps.version.outputs.suffix }}
+        run: cargo build --release --locked
+      - name: Configure mock NVIDIA driver
+        run: cmake -S tests/mock_nvapi -B build/mock -A x64
+      - name: Build mock NVIDIA driver
+        run: cmake --build build/mock --config Release
+      - name: End-to-end test (mock NVIDIA driver)
+        shell: pwsh
+        run: ./tests/e2e.ps1 -Cli target/release/vegazero-cli.exe -MockDll build/mock/Release/nvapi64.dll
+      - name: Window test (mock NVIDIA driver)
+        shell: pwsh
+        run: ./tests/gui.ps1 -Gui target/release/VegaZero.exe -MockDll build/mock/Release/nvapi64.dll
+      - name: Package
+        shell: bash
+        run: |
+          dir="dist/${{ steps.version.outputs.name }}"
+          mkdir -p "$dir"
+          cp target/release/VegaZero.exe target/release/vegazero-cli.exe "$dir/"
+          cp README.md LICENSE THIRD_PARTY_NOTICES.md "$dir/"
+          mkdir -p "$dir/docs"
+          cp docs/TESTING.md docs/vega-patch-analysis.md "$dir/docs/"
+          (cd "$dir" && sha256sum -- *.exe > SHA256SUMS.txt)
+          cat "$dir/SHA256SUMS.txt"
+      # Pull requests from forks build and test, but upload nothing: their zip would look like an official build.
+      - if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ steps.version.outputs.name }}
+          path: dist/${{ steps.version.outputs.name }}
+          if-no-files-found: error
+
+  release:
+    name: Release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [core-tests, mingw, windows]
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    env:
+      NAME: ${{ needs.windows.outputs.name }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ env.NAME }}
+          path: ${{ env.NAME }}
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          zip -r "$NAME.zip" "$NAME"
+          sha256sum "$NAME.zip" > SHA256SUMS.txt
+          prerelease=false
+          if [[ $GITHUB_REF_NAME == *-* ]]; then prerelease=true; fi # e.g. v1.1.0-rc.1
+          gh release create "$GITHUB_REF_NAME" "$NAME.zip" SHA256SUMS.txt --verify-tag --prerelease=$prerelease --title "VegaZero $GITHUB_REF_NAME" --generate-notes
