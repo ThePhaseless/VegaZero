@@ -24,6 +24,11 @@ static extern IntPtr FindWindowExW(IntPtr parent, IntPtr after, string name, str
 [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr window);
 [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int command);
 [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr window);
+[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
+[DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr window, int x, int y, int width, int height, bool repaint);
+[DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr window);
+[DllImport("user32.dll")] static extern int ReleaseDC(IntPtr window, IntPtr dc);
+[DllImport("gdi32.dll")] static extern uint GetPixel(IntPtr dc, int x, int y);
 public static IntPtr Window(string name, string title = null) { return FindWindowW(name, title); }
 public static IntPtr Child(IntPtr parent, string name) { return FindWindowExW(parent, IntPtr.Zero, name, null); }
 public static string Text(IntPtr window) {
@@ -31,13 +36,19 @@ public static string Text(IntPtr window) {
     GetText(window, 0x0D, (IntPtr)text.Capacity, text);
     return text.ToString();
 }
+public static string Pixels(IntPtr window) { // a diagonal line through the sign in the preview pictures
+    var dc = GetDC(window); var pixels = new uint[80];
+    for (var i = 0; i < pixels.Length; i++) pixels[i] = GetPixel(dc, 12 + i * 3 / 2, 8 + i);
+    ReleaseDC(window, dc);
+    return string.Join(" ", pixels);
+}
 public static IntPtr Focus(IntPtr window) {
     var info = new GuiThreadInfo(); info.Size = Marshal.SizeOf(info);
     return GetGUIThreadInfo(GetWindowThreadProcessId(window, IntPtr.Zero), ref info) ? info.Focus : IntPtr.Zero;
 }
 '@
 $user32 = [VegaZero.User32]
-$APPLY = 100; $REVERT = 101; $CLEAR_CACHE = 103
+$APPLY = 100; $REVERT = 101; $REFRESH = 102; $CLEAR_CACHE = 103; $PICKED_LABEL = 104; $PICKED = 105
 
 function Shot([string] $name) {
     if (-not $Shots) { return }
@@ -59,6 +70,9 @@ function WaitFor([string] $what, [scriptblock] $test) {
     throw "Timed out: $what"
 }
 function Click([int] $id) { $user32::PostMessageW($user32::GetDlgItem($window, $id), 0xF5, 0, 0) | Out-Null } # BM_CLICK
+function PressInList([int] $key) { $user32::SendMessageW($lod, 0x100, $key, 0) | Out-Null } # WM_KEYDOWN
+function Caption { $user32::Text($user32::GetDlgItem($window, $PICKED_LABEL)) }
+function Pixels { $user32::Pixels($user32::GetDlgItem($window, $PICKED)) }
 function Log { $user32::Text($log) }
 function State { if (Test-Path $state) { Get-Content $state -Raw } else { '' } }
 
@@ -68,8 +82,11 @@ $state = Join-Path ([IO.Path]::GetTempPath()) 'vegazero-mock-nvapi-gui.txt'
 $env:VEGAZERO_MOCK_NVAPI_STATE = $state
 Remove-Item $state -ErrorAction SilentlyContinue
 Remove-Item -Recurse -Force (Join-Path $env:ProgramData 'VegaZero') -ErrorAction SilentlyContinue
+# Junk next to the exe, under the names GDI+ goes by: loading either one would cost the window or its preview.
+$planted = 'gdiplus.dll', 'WindowsCodecs.dll' | ForEach-Object { Join-Path (Split-Path (Resolve-Path $Gui)) $_ }
 Copy-Item $MockDll $dll
 try {
+    Set-Content $planted 'not a DLL'
     $app = Start-Process $Gui -PassThru
     WaitFor 'the window opens' { $user32::Window('VegaZeroWindow') -ne 0 }
     $window = $user32::Window('VegaZeroWindow')
@@ -79,7 +96,14 @@ try {
     WaitFor 'it shows the status' { (Log) -match 'Preset: not applied' }
     WaitFor 'Revert is disabled without a backup' { -not $user32::IsWindowEnabled($user32::GetDlgItem($window, $REVERT)) }
     WaitFor 'the LOD list has the keyboard' { $user32::Focus($window) -eq $lod }
+    WaitFor 'the preview is drawn' { (Caption) -eq '+0.500 (VEGA Patch)' -and (-split (Pixels) | Sort-Object -Unique).Count -gt 9 }
     Shot 'start'
+
+    $first = Pixels
+    PressInList 0x28 # VK_DOWN
+    WaitFor 'picking another value changes the preview' { (Caption) -eq '+1.000' -and (Pixels) -ne $first }
+    PressInList 0x26 # VK_UP
+    WaitFor 'picking the first value again brings its preview back' { (Caption) -eq '+0.500 (VEGA Patch)' -and (Pixels) -eq $first }
 
     Click $APPLY
     WaitFor 'Apply reports success' { (Log) -match 'Preset: applied' }
@@ -87,7 +111,8 @@ try {
     WaitFor 'Revert is enabled' { $user32::IsWindowEnabled($user32::GetDlgItem($window, $REVERT)) }
     Shot 'applied'
 
-    $user32::SendMessageW($lod, 0x14E, 3, 0) | Out-Null # CB_SETCURSEL: +3.000
+    PressInList 0x23 # VK_END: +3.000
+    WaitFor 'the preview shows +3.000' { (Caption) -like '+3.000*' }
     Click $CLEAR_CACHE
     WaitFor 'clearing the cache asks first' { $user32::Window('#32770', 'VegaZero') -ne 0 }
     Shot 'question'
@@ -113,15 +138,22 @@ try {
     $user32::ShowWindow($window, 9) | Out-Null # SW_RESTORE
     WaitFor 'the keyboard returns to the same button' { $user32::Focus($window) -eq $button }
 
+    Click $REFRESH
+    WaitFor 'Refresh puts the applied value back, in the preview too' { (Caption) -eq '+0.500 (VEGA Patch)' }
+
     Click $REVERT
     WaitFor 'Revert reports success' { (Log) -match '(?s)---- Revert ----.*Preset: not applied' }
     WaitFor 'the driver has no user values' { (State) -notmatch 'user\t' }
     Shot 'reverted'
+
+    $user32::MoveWindow($window, 0, 0, 640, 360, $true) | Out-Null
+    WaitFor 'a low window leaves the preview out' { -not $user32::IsWindowVisible($user32::GetDlgItem($window, $PICKED)) }
 
     $user32::PostMessageW($window, 0x10, 0, 0) | Out-Null # WM_CLOSE
     if (-not $app.WaitForExit(5000) -or $app.ExitCode) { throw 'The window did not close cleanly' }
 } finally {
     if ($app -and -not $app.HasExited) { $app.Kill(); $app.WaitForExit() }
     Remove-Item $dll -Force
+    Remove-Item $planted -Force -ErrorAction SilentlyContinue
 }
 Write-Host 'All window checks passed.'

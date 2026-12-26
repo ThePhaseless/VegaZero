@@ -42,6 +42,8 @@ Download the newest release (see [Downloads](#downloads)), unzip it anywhere, an
 
 - **Apply** backs up the current values and writes the preset. The LOD bias list also offers +1.0, +2.0 and
   +3.0; +3.0 is deliberately very blurry, which makes it easy to check that the setting reaches the game.
+  Two pictures in the window show what the picked value does to textures; they are a simulation made in another 3D
+  engine, not the game.
   Before Apply writes any setting, it asks the driver whether it has all four, and stops if one is missing.
 - **Revert** restores exactly what was there before the first Apply, including NVIDIA's own defaults.
 - **Clear shader cache** empties NVIDIA's DirectX shader cache. Some DirectX 12 games only pick up texture
