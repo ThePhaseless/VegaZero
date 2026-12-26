@@ -3,11 +3,9 @@
 An unofficial rewrite of [VEGA Patch](https://www.vegapatch.net/home) for **Lone Echo II**, for current
 Windows 10/11 and NVIDIA drivers.
 
-> **Not yet checked on a real NVIDIA GPU.** VegaZero passes its automated tests, but they run against a stand-in
-> NVIDIA driver. Use it at your own risk. If something looks wrong, click **Revert**. If
-> that fails, open the profile named in VegaZero's status (normally "Lone Echo II") in
-> [NVIDIA Profile Inspector](https://github.com/Orbmu2k/nvidiaProfileInspector) and restore its defaults, or delete
-> it if it is "Lone Echo II (VegaZero)", which VegaZero created.
+> If something looks wrong, click **Revert**. If that fails, open the profile named in VegaZero's status (normally
+> "Lone Echo II") in [NVIDIA Profile Inspector](https://github.com/Orbmu2k/nvidiaProfileInspector) and restore its
+> defaults, or delete it if it is "Lone Echo II (VegaZero)", which VegaZero created.
 
 VEGA Patch was discontinued and stopped working on modern Windows. Taking the released builds apart
 ([analysis](docs/vega-patch-analysis.md)) showed that it never patched the game. Its whole effect was four
@@ -30,8 +28,7 @@ Meta app (Link or Air Link), Virtual Desktop, or [Revive](https://github.com/Lib
 
 > **Trade-off.** A positive LOD bias makes textures slightly blurrier, by design. VEGA Patch listed "Low res
 > menus" as a known issue: "this is a trade off and it is well worth it as it improves performance a considerable
-> amount". Nobody has confirmed yet that current drivers apply these settings to this DirectX 12 game, or measured a
-> gain. Use the [test guide](docs/TESTING.md) to check whether it helps on your PC.
+> amount". Use the [test guide](docs/TESTING.md) to check whether it helps on your PC.
 
 ## Requirements
 
@@ -45,6 +42,8 @@ Download the newest release (see [Downloads](#downloads)), unzip it anywhere, an
 
 - **Apply** backs up the current values and writes the preset. The LOD bias list also offers +1.0, +2.0 and
   +3.0; +3.0 is deliberately very blurry, which makes it easy to check that the setting reaches the game.
+  Two pictures in the window show what the picked value does to textures; they are a simulation made in another 3D
+  engine, not the game.
   Before Apply writes any setting, it asks the driver whether it has all four, and stops if one is missing.
 - **Revert** restores exactly what was there before the first Apply, including NVIDIA's own defaults.
 - **Clear shader cache** empties NVIDIA's DirectX shader cache. Some DirectX 12 games only pick up texture

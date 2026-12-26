@@ -109,3 +109,8 @@ not be used in advertising or otherwise to promote the sale, use or other
 dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 ```
+
+## Preview pictures
+
+The pictures in `assets/preview` were rendered for VegaZero in Godot. Their textures and models come from
+[Poly Haven](https://polyhaven.com), which publishes them under CC0 (public domain).
